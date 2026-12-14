@@ -1,0 +1,83 @@
+-- +goose Up
+ALTER TABLE tenant_ldap_configs
+    ADD COLUMN IF NOT EXISTS user_type TEXT NOT NULL DEFAULT 'ad',
+    ADD COLUMN IF NOT EXISTS search_subcontexts BOOLEAN NOT NULL DEFAULT TRUE,
+    ADD COLUMN IF NOT EXISTS deref_aliases BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS user_attribute TEXT NOT NULL DEFAULT 'samaccountname',
+    ADD COLUMN IF NOT EXISTS attr_first_name TEXT NOT NULL DEFAULT 'givenName',
+    ADD COLUMN IF NOT EXISTS attr_last_name TEXT NOT NULL DEFAULT 'sn',
+    ADD COLUMN IF NOT EXISTS attr_email TEXT NOT NULL DEFAULT 'userPrincipalName,mail';
+
+INSERT INTO tenant_ldap_configs (
+    tenant_id,
+    enabled,
+    host,
+    port,
+    use_tls,
+    start_tls,
+    insecure_skip_verify,
+    base_dn,
+    bind_dn,
+    user_filter,
+    user_dn_template,
+    default_domain,
+    auto_provision,
+    user_type,
+    search_subcontexts,
+    deref_aliases,
+    user_attribute,
+    attr_first_name,
+    attr_last_name,
+    attr_email
+) VALUES (
+    '00000000-0000-4000-8000-000000000001',
+    FALSE,
+    'ldap.example.local',
+    389,
+    FALSE,
+    FALSE,
+    TRUE,
+    'ou=users,dc=example,dc=local',
+    '',
+    '(&(objectClass=user)(|(sAMAccountName=%s)(userPrincipalName=%s)(mail=%s)))',
+    '',
+    'example.local',
+    TRUE,
+    'ad',
+    TRUE,
+    FALSE,
+    'samaccountname',
+    'givenName',
+    'sn',
+    'userPrincipalName,mail'
+)
+ON CONFLICT (tenant_id) DO UPDATE SET
+    enabled = EXCLUDED.enabled,
+    host = EXCLUDED.host,
+    port = EXCLUDED.port,
+    use_tls = EXCLUDED.use_tls,
+    start_tls = EXCLUDED.start_tls,
+    insecure_skip_verify = EXCLUDED.insecure_skip_verify,
+    base_dn = EXCLUDED.base_dn,
+    bind_dn = EXCLUDED.bind_dn,
+    user_filter = EXCLUDED.user_filter,
+    default_domain = EXCLUDED.default_domain,
+    auto_provision = EXCLUDED.auto_provision,
+    user_type = EXCLUDED.user_type,
+    search_subcontexts = EXCLUDED.search_subcontexts,
+    deref_aliases = EXCLUDED.deref_aliases,
+    user_attribute = EXCLUDED.user_attribute,
+    attr_first_name = EXCLUDED.attr_first_name,
+    attr_last_name = EXCLUDED.attr_last_name,
+    attr_email = EXCLUDED.attr_email,
+    updated_at = NOW();
+
+-- +goose Down
+ALTER TABLE tenant_ldap_configs
+    DROP COLUMN IF EXISTS attr_email,
+    DROP COLUMN IF EXISTS attr_last_name,
+    DROP COLUMN IF EXISTS attr_first_name,
+    DROP COLUMN IF EXISTS user_attribute,
+    DROP COLUMN IF EXISTS deref_aliases,
+    DROP COLUMN IF EXISTS search_subcontexts,
+    DROP COLUMN IF EXISTS user_type;

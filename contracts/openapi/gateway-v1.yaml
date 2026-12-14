@@ -1,0 +1,411 @@
+openapi: 3.1.0
+info:
+  title: AI Gateway Public API
+  version: 1.0.0
+  description: >
+    OpenAI-compatible text-only subset enforced by the Go Gateway (PEP) in front of LiteLLM.
+    All requests require valid client API key authentication. Raw prompts and responses are
+    never logged by default.
+servers:
+  - url: http://127.0.0.1:8000
+    description: Local development gateway
+
+security:
+  - BearerAuth: []
+
+paths:
+  /v1/chat/completions:
+    post:
+      operationId: createChatCompletion
+      summary: Create a text-only chat completion
+      description: >
+        Executes input guardrails, OPA policy decision, bounded LLM inference via LiteLLM,
+        and output guardrails before releasing the response. Streaming (stream=true) is
+        rejected in MVP / strict profile.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChatCompletionRequest'
+      responses:
+        '200':
+          description: Sanitized chat completion response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatCompletionResponse'
+        '400':
+          description: Invalid request schema or unsupported stream mode
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  message: "Invalid request payload or unsupported parameter"
+                  type: invalid_request_error
+                  code: invalid_request
+                request_id: req_01J000000000000000000001
+        '401':
+          description: Missing, invalid, or revoked API key
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  message: "Invalid or inactive API key"
+                  type: authentication_error
+                  code: invalid_api_key
+                request_id: req_01J000000000000000000001
+        '403':
+          description: Application is not authorized for the requested model alias
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  message: "Application is not authorized for this model"
+                  type: permission_error
+                  code: unauthorized_model
+                request_id: req_01J000000000000000000001
+        '413':
+          description: Request body exceeds configured byte or segment limit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  message: "Request payload exceeds maximum allowed size"
+                  type: invalid_request_error
+                  code: payload_too_large
+                request_id: req_01J000000000000000000001
+        '422':
+          description: Request or response blocked by guardrails/OPA policy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  message: "Request blocked by security policy"
+                  type: policy_error
+                  code: policy_violation
+                request_id: req_01J000000000000000000001
+        '429':
+          description: Tenant or application rate limit / quota exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  message: "Rate limit or budget quota exceeded"
+                  type: rate_limit_error
+                  code: quota_exceeded
+                request_id: req_01J000000000000000000001
+        '502':
+          description: Upstream provider returned an invalid or failed response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  message: "Upstream model provider error"
+                  type: upstream_error
+                  code: provider_error
+                request_id: req_01J000000000000000000001
+        '503':
+          description: Required security scanner or OPA PDP unavailable (fail-closed)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  message: "Security enforcement service unavailable"
+                  type: service_unavailable_error
+                  code: security_unavailable
+                request_id: req_01J000000000000000000001
+        '504':
+          description: Request exceeded end-to-end or upstream deadline
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  message: "Request deadline exceeded"
+                  type: timeout_error
+                  code: deadline_exceeded
+                request_id: req_01J000000000000000000001
+
+  /v1/models:
+    get:
+      operationId: listAuthorizedModels
+      summary: List model aliases authorized for the authenticated application
+      responses:
+        '200':
+          description: Authorized model alias list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelListResponse'
+        '401':
+          description: Missing or invalid API key
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /healthz:
+    get:
+      operationId: gatewayHealthz
+      summary: Liveness probe
+      security: []
+      responses:
+        '200':
+          description: Service is alive
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+
+  /readyz:
+    get:
+      operationId: gatewayReadyz
+      summary: Readiness probe verifying DB, Guardrails, and OPA dependencies
+      security: []
+      responses:
+        '200':
+          description: Service is ready to enforce traffic
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+        '503':
+          description: Critical dependency not ready
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+
+  /metrics:
+    get:
+      operationId: gatewayMetrics
+      summary: Prometheus metrics endpoint (internal scrape only)
+      security: []
+      responses:
+        '200':
+          description: Prometheus text exposition format
+          content:
+            text/plain:
+              schema:
+                type: string
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      description: High-entropy client application API key
+
+  schemas:
+    ChatCompletionRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - model
+        - messages
+      properties:
+        model:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Authorized model alias (never a raw provider URL or model string)
+          example: internal-chat
+        messages:
+          type: array
+          minItems: 1
+          maxItems: 128
+          items:
+            $ref: '#/components/schemas/ChatMessage'
+        temperature:
+          type: number
+          minimum: 0
+          maximum: 2
+          default: 0.7
+        max_tokens:
+          type: integer
+          minimum: 1
+          maximum: 16384
+        stream:
+          type: boolean
+          default: false
+          description: Must be false in MVP / strict profile
+        user:
+          type: string
+          maxLength: 128
+
+    ChatMessage:
+      type: object
+      additionalProperties: false
+      required:
+        - role
+        - content
+      properties:
+        role:
+          type: string
+          enum:
+            - system
+            - user
+            - assistant
+        content:
+          type: string
+          minLength: 1
+          maxLength: 100000
+
+    ChatCompletionResponse:
+      type: object
+      required:
+        - id
+        - object
+        - created
+        - model
+        - choices
+        - usage
+      properties:
+        id:
+          type: string
+        object:
+          type: string
+          enum:
+            - chat.completion
+        created:
+          type: integer
+        model:
+          type: string
+        choices:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChatCompletionChoice'
+        usage:
+          $ref: '#/components/schemas/Usage'
+        request_id:
+          type: string
+
+    ChatCompletionChoice:
+      type: object
+      required:
+        - index
+        - message
+        - finish_reason
+      properties:
+        index:
+          type: integer
+        message:
+          $ref: '#/components/schemas/ChatMessage'
+        finish_reason:
+          type: string
+
+    Usage:
+      type: object
+      required:
+        - prompt_tokens
+        - completion_tokens
+        - total_tokens
+      properties:
+        prompt_tokens:
+          type: integer
+        completion_tokens:
+          type: integer
+        total_tokens:
+          type: integer
+
+    ModelListResponse:
+      type: object
+      required:
+        - object
+        - data
+      properties:
+        object:
+          type: string
+          enum:
+            - list
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/ModelInfo'
+
+    ModelInfo:
+      type: object
+      required:
+        - id
+        - object
+        - owned_by
+      properties:
+        id:
+          type: string
+        object:
+          type: string
+          enum:
+            - model
+        created:
+          type: integer
+        owned_by:
+          type: string
+
+    ErrorDetail:
+      type: object
+      required:
+        - message
+        - type
+        - code
+      properties:
+        message:
+          type: string
+        type:
+          type: string
+        code:
+          type: string
+          enum:
+            - invalid_request
+            - invalid_api_key
+            - unauthorized_model
+            - payload_too_large
+            - policy_violation
+            - quota_exceeded
+            - provider_error
+            - security_unavailable
+            - deadline_exceeded
+
+    ErrorResponse:
+      type: object
+      required:
+        - error
+        - request_id
+      properties:
+        error:
+          $ref: '#/components/schemas/ErrorDetail'
+        request_id:
+          type: string
+
+    HealthStatus:
+      type: object
+      required:
+        - status
+      properties:
+        status:
+          type: string
+          enum:
+            - ok
+            - degraded
+            - unavailable
+        checks:
+          type: object
+          additionalProperties:
+            type: string

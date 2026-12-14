@@ -1,0 +1,25 @@
+# LiteLLM Router Configuration (ADR-002 & ADR-004)
+# Go Gateway enforces auth, schema, guardrails, OPA policy, retries, and budgets in front of LiteLLM.
+
+model_list:
+  - model_name: internal-chat
+    litellm_params:
+      model: openai/mock-chat
+      api_base: os.environ/MOCK_PROVIDER_API_BASE
+      api_key: mock-local-key
+
+  - model_name: openai-chat
+    litellm_params:
+      model: os.environ/OPENAI_MODEL
+      api_base: os.environ/OPENAI_API_BASE
+      api_key: os.environ/OPENAI_API_KEY
+
+litellm_settings:
+  drop_params: true
+  turn_off_message_logging: true
+  request_timeout: 30
+  num_retries: 0
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  disable_spend_logs: true

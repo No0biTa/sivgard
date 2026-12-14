@@ -1,0 +1,210 @@
+name: ai-guardrails
+
+volumes:
+  pg_data:
+
+services:
+  postgres:
+    image: docker.io/library/postgres:16-alpine
+    container_name: ai-guardrails-postgres
+    network_mode: host
+    command: ["postgres", "-c", "listen_addresses=127.0.0.1", "-p", "18432"]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dev-postgres-password-change-me}
+      POSTGRES_DB: ${POSTGRES_DB:-ai_guardrails}
+      PGPORT: "18432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ../../database/migrations:/migrations:ro
+      - ../../database/seeds:/seeds:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 18432 -U $${POSTGRES_USER:-postgres} -d $${POSTGRES_DB:-ai_guardrails}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  mock-provider:
+    build:
+      context: ../../integrations/mock-provider
+      dockerfile: Dockerfile
+    container_name: ai-guardrails-mock-provider
+    network_mode: host
+    environment:
+      HOST: "127.0.0.1"
+      PORT: "18409"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:18409/healthz', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  litellm:
+    image: ghcr.io/berriai/litellm:main-stable
+    container_name: ai-guardrails-litellm
+    network_mode: host
+    command: ["--config", "/app/config.yaml", "--port", "18404", "--host", "127.0.0.1"]
+    environment:
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-sk-litellm-dev-master-key-change-me}
+      MOCK_PROVIDER_API_BASE: http://127.0.0.1:18409/v1
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-sk-replace-with-your-key-or-leave-for-mock-only}
+      OPENAI_API_BASE: ${OPENAI_API_BASE:-https://api.openai.com/v1}
+      OPENAI_MODEL: ${OPENAI_MODEL:-openai/gpt-4o-mini}
+      LITELLM_LOG: ERROR
+    volumes:
+      - ../../integrations/litellm/config.yaml:/app/config.yaml:ro
+    depends_on:
+      mock-provider:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:18404/health/liveliness', timeout=2)\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  opa:
+    image: docker.io/openpolicyagent/opa:1.4.2-static
+    container_name: ai-guardrails-opa
+    network_mode: host
+    command: ["run", "--server", "--addr=127.0.0.1:18481", "/policies"]
+    volumes:
+      - ../../policies:/policies:ro
+
+  gateway:
+    build:
+      context: ../../services/gateway
+      dockerfile: Dockerfile
+    container_name: ai-guardrails-gateway
+    network_mode: host
+    environment:
+      GATEWAY_PORT: "18480"
+      DATABASE_URL: postgres://gateway_user:${GATEWAY_DB_PASSWORD:-dev-gateway-db-password}@127.0.0.1:18432/${POSTGRES_DB:-ai_guardrails}?sslmode=disable
+      GATEWAY_API_KEY_PEPPER: ${GATEWAY_API_KEY_PEPPER:-dev-pepper-change-me-32bytes-min}
+      PROVIDER_SECRET_ENCRYPTION_KEY: ${PROVIDER_SECRET_ENCRYPTION_KEY:-dev-provider-secret-key-change-me-32bytes}
+      LITELLM_URL: http://127.0.0.1:18404
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-sk-litellm-dev-master-key-change-me}
+      OPA_URL: http://127.0.0.1:18481
+      GUARDRAILS_URL: http://127.0.0.1:18401
+      GATEWAY_INTERNAL_TOKEN: ${GATEWAY_INTERNAL_TOKEN:-dev-internal-token-change-me}
+      GATEWAY_GUARDRAILS_TIMEOUT_MS: "2500"
+      GATEWAY_MAX_BODY_BYTES: "262144"
+      GATEWAY_REQUEST_TIMEOUT_MS: "30000"
+      GATEWAY_OPA_TIMEOUT_MS: "2000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      litellm:
+        condition: service_healthy
+      opa:
+        condition: service_started
+      guardrails:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:18480/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  guardrails:
+    build:
+      context: ../../services/guardrails
+      dockerfile: Dockerfile
+      network: host
+    container_name: ai-guardrails-guardrails
+    network_mode: host
+    command: ["uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "18401", "--no-access-log"]
+    environment:
+      GUARDRAILS_PORT: "18401"
+      GATEWAY_INTERNAL_TOKEN: ${GATEWAY_INTERNAL_TOKEN:-dev-internal-token-change-me}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:18401/healthz', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  control-plane:
+    build:
+      context: ../../services/control-plane
+      dockerfile: Dockerfile
+    container_name: ai-guardrails-control-plane
+    network_mode: host
+    environment:
+      CONTROL_PLANE_PORT: "18488"
+      DATABASE_URL: postgres://gateway_user:${GATEWAY_DB_PASSWORD:-dev-gateway-db-password}@127.0.0.1:18432/${POSTGRES_DB:-ai_guardrails}?sslmode=disable
+      GATEWAY_API_KEY_PEPPER: ${GATEWAY_API_KEY_PEPPER:-dev-pepper-change-me-32bytes-min}
+      PROVIDER_SECRET_ENCRYPTION_KEY: ${PROVIDER_SECRET_ENCRYPTION_KEY:-dev-provider-secret-key-change-me-32bytes}
+      CONTROL_PLANE_ADMIN_TOKEN: ${CONTROL_PLANE_ADMIN_TOKEN:-adm_dev_local_admin_token_0001}
+      DEFAULT_TENANT_ID: "00000000-0000-4000-8000-000000000001"
+      GATEWAY_URL: http://127.0.0.1:18480
+      GATEWAY_CHAT_APP_KEY: ${GATEWAY_CHAT_APP_KEY:-gw_dev_local_test_key_0001}
+      GUARDRAILS_URL: http://127.0.0.1:18401
+      GATEWAY_INTERNAL_TOKEN: ${GATEWAY_INTERNAL_TOKEN:-dev-internal-token-change-me}
+      OPA_URL: http://127.0.0.1:18481
+    depends_on:
+      postgres:
+        condition: service_healthy
+      opa:
+        condition: service_started
+      guardrails:
+        condition: service_healthy
+      gateway:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:18488/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  portal:
+    build:
+      context: ../../apps/portal
+      dockerfile: Dockerfile
+      network: host
+    container_name: ai-guardrails-portal
+    network_mode: host
+    depends_on:
+      control-plane:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:18430/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  chat-portal:
+    build:
+      context: ../../apps/chat-portal
+      dockerfile: Dockerfile
+      network_mode: host
+    container_name: ai-guardrails-chat-portal
+    network_mode: host
+    depends_on:
+      control-plane:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:18431/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  edge:
+    image: docker.io/library/nginx:1.27-alpine
+    container_name: ai-guardrails-edge
+    network_mode: host
+    volumes:
+      - ./edge-nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./edge-hub.html:/usr/share/nginx/html/index.html:ro
+    depends_on:
+      portal:
+        condition: service_healthy
+      chat-portal:
+        condition: service_healthy
+      gateway:
+        condition: service_healthy
+      control-plane:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:18400/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5

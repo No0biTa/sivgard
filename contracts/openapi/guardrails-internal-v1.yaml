@@ -1,0 +1,333 @@
+openapi: 3.1.0
+info:
+  title: Guardrails Internal Inspection API
+  version: 1.0.0
+  description: >
+    Internal Security Plane API consumed exclusively by the Go Gateway.
+    Must only accept authenticated internal service traffic (service token / mTLS).
+    Never logs raw prompt/response payloads.
+servers:
+  - url: http://127.0.0.1:8001
+    description: Local development guardrails service
+
+security:
+  - InternalServiceAuth: []
+
+paths:
+  /internal/v1/inspect/input:
+    post:
+      operationId: inspectInput
+      summary: Inspect and sanitize structured input segments before provider inference
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InspectRequest'
+            example:
+              request_id: req_001
+              tenant_id: t01
+              application_id: a01
+              policy_version: v3
+              model_alias: internal-chat
+              profile: standard
+              segments:
+                - id: m1
+                  role: user
+                  text: "Email: demo@example.com"
+      responses:
+        '200':
+          description: Inspection findings and sanitized segments
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InspectResponse'
+              example:
+                decision: MASK
+                policy_version: v3
+                findings:
+                  - segment_id: m1
+                    start: 7
+                    end: 23
+                    category: EMAIL_ADDRESS
+                    severity: medium
+                    scanner: pii
+                    confidence: 0.98
+                sanitized_segments:
+                  - id: m1
+                    role: user
+                    text: "Email: [EMAIL_01]"
+                mandatory_ok: true
+                duration_ms: 42
+        '400':
+          description: Malformed inspection request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InternalError'
+        '401':
+          description: Unauthorized caller (missing or invalid gateway service identity)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InternalError'
+        '503':
+          description: Mandatory scanner failed or timed out
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InternalError'
+
+  /internal/v1/inspect/output:
+    post:
+      operationId: inspectOutput
+      summary: Inspect and sanitize provider output text and optional tool fields before release
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InspectRequest'
+      responses:
+        '200':
+          description: Output inspection findings and sanitized segments
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InspectResponse'
+        '400':
+          description: Malformed inspection request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InternalError'
+        '401':
+          description: Unauthorized caller
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InternalError'
+        '503':
+          description: Mandatory scanner failed or timed out
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InternalError'
+
+  /healthz:
+    get:
+      operationId: guardrailsHealthz
+      summary: Liveness probe
+      security: []
+      responses:
+        '200':
+          description: Service alive
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+
+  /readyz:
+    get:
+      operationId: guardrailsReadyz
+      summary: Readiness probe confirming scanners and OPA connectivity
+      security: []
+      responses:
+        '200':
+          description: Service ready
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+        '503':
+          description: Required scanner not ready
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+
+components:
+  securitySchemes:
+    InternalServiceAuth:
+      type: http
+      scheme: bearer
+      description: Gateway service identity token (augmented by mTLS in Kubernetes)
+
+  schemas:
+    Segment:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - role
+        - text
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 64
+        role:
+          type: string
+          enum:
+            - system
+            - user
+            - assistant
+            - tool
+        text:
+          type: string
+
+    ToolCallSegment:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+        - arguments_json
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        arguments_json:
+          type: string
+
+    InspectRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - request_id
+        - tenant_id
+        - application_id
+        - policy_version
+        - model_alias
+        - segments
+      properties:
+        request_id:
+          type: string
+        tenant_id:
+          type: string
+        application_id:
+          type: string
+        policy_version:
+          type: string
+        model_alias:
+          type: string
+        profile:
+          type: string
+          enum:
+            - standard
+            - restricted
+            - monitor
+          default: standard
+        segments:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/Segment'
+        tool_calls:
+          type: array
+          items:
+            $ref: '#/components/schemas/ToolCallSegment'
+        deadline_ms:
+          type: integer
+          minimum: 50
+          maximum: 30000
+          default: 2000
+
+    Finding:
+      type: object
+      additionalProperties: false
+      required:
+        - segment_id
+        - category
+        - severity
+        - scanner
+        - confidence
+      properties:
+        segment_id:
+          type: string
+        start:
+          type: integer
+          minimum: 0
+        end:
+          type: integer
+          minimum: 0
+        category:
+          type: string
+          description: Normalized finding category (e.g., EMAIL_ADDRESS, NIK, SECRET_API_KEY)
+        severity:
+          type: string
+          enum:
+            - low
+            - medium
+            - high
+            - critical
+        scanner:
+          type: string
+        confidence:
+          type: number
+          minimum: 0
+          maximum: 1
+
+    InspectResponse:
+      type: object
+      required:
+        - decision
+        - policy_version
+        - findings
+        - sanitized_segments
+        - mandatory_ok
+        - duration_ms
+      properties:
+        decision:
+          type: string
+          enum:
+            - ALLOW
+            - MASK
+            - BLOCK
+        policy_version:
+          type: string
+        findings:
+          type: array
+          items:
+            $ref: '#/components/schemas/Finding'
+        sanitized_segments:
+          type: array
+          items:
+            $ref: '#/components/schemas/Segment'
+        mandatory_ok:
+          type: boolean
+        duration_ms:
+          type: integer
+          minimum: 0
+
+    InternalError:
+      type: object
+      required:
+        - error
+        - request_id
+      properties:
+        error:
+          type: object
+          required:
+            - message
+            - code
+          properties:
+            message:
+              type: string
+            code:
+              type: string
+        request_id:
+          type: string
+
+    HealthStatus:
+      type: object
+      required:
+        - status
+      properties:
+        status:
+          type: string
+          enum:
+            - ok
+            - degraded
+            - unavailable

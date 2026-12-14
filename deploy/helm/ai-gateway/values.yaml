@@ -1,0 +1,72 @@
+global:
+  imagePullPolicy: IfNotPresent
+  tenantId: "00000000-0000-4000-8000-000000000001"
+
+secrets:
+  existingSecret: "ai-gateway-secrets"
+
+gateway:
+  replicaCount: 2
+  image: ai-guardrails-gateway:1.0.0
+  port: 8000
+  serviceType: ClusterIP
+  resources:
+    requests:
+      cpu: 200m
+      memory: 256Mi
+    limits:
+      cpu: 1000m
+      memory: 512Mi
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 70
+
+guardrails:
+  replicaCount: 2
+  image: ai-guardrails-guardrails:1.0.0
+  port: 8001
+  resources:
+    requests:
+      cpu: 500m
+      memory: 768Mi
+    limits:
+      cpu: 2000m
+      memory: 2Gi
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 8
+    targetCPUUtilizationPercentage: 75
+
+controlPlane:
+  replicaCount: 1
+  image: ai-guardrails-control-plane:1.0.0
+  port: 8080
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
+portal:
+  replicaCount: 1
+  image: ai-guardrails-portal:1.0.0
+  port: 3000
+  serviceType: ClusterIP
+
+opa:
+  replicaCount: 2
+  image: openpolicyagent/opa:1.4.2-static
+  port: 8181
+
+litellm:
+  replicaCount: 1
+  image: ghcr.io/berriai/litellm:main-stable
+  port: 4000
+
+networkPolicy:
+  enabled: true

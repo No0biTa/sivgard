@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sivgard — AI Gateway &amp; Guardrails Hub</title>
+    <style>
+      :root {
+        --bg: #f8fafc;
+        --card: #ffffff;
+        --ink: #0f172a;
+        --muted: #475569;
+        --blue: #2563eb;
+        --blue-hover: #1d4ed8;
+        --border: #e2e8f0;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: "Google Sans", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        background: var(--bg);
+        color: var(--ink);
+        min-height: 100vh;
+        padding: 40px 20px;
+      }
+      .wrap { max-width: 980px; margin: 0 auto; }
+      .hero {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        padding: 28px;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+        margin-bottom: 24px;
+      }
+      .badge {
+        display: inline-block;
+        padding: 4px 10px;
+        border-radius: 999px;
+        background: #eff6ff;
+        border: 1px solid #bfdbfe;
+        color: #1d4ed8;
+        font-size: 12px;
+        font-weight: 600;
+      }
+      h1 { margin: 12px 0 6px; font-size: 26px; }
+      p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.6; }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+        gap: 16px;
+      }
+      .card {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        padding: 20px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 12px;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+      }
+      .card h2 { margin: 0; font-size: 16px; }
+      .card p { font-size: 12.5px; }
+      .links { display: flex; flex-direction: column; gap: 6px; font-size: 12px; font-family: ui-monospace, Menlo, Consolas, monospace; }
+      .btn {
+        display: inline-block;
+        text-decoration: none;
+        padding: 8px 12px;
+        border-radius: 8px;
+        font-family: inherit;
+        font-weight: 600;
+        font-size: 12.5px;
+        text-align: center;
+      }
+      .btn-primary {
+        background: var(--blue);
+        color: #ffffff;
+      }
+      .btn-primary:hover {
+        background: var(--blue-hover);
+      }
+      .btn-outline {
+        border: 1px solid var(--border);
+        color: var(--ink);
+        background: #f8fafc;
+      }
+      code {
+        background: #f1f5f9;
+        padding: 2px 6px;
+        border-radius: 6px;
+        font-size: 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <div class="hero">
+        <span class="badge">Sivgard · AI Gateway &amp; Deep File Guardrails · Port Block 184xx</span>
+        <h1>Local Enterprise AI Platform Hub</h1>
+        <p>
+          Semua layanan terisolasi pada port khusus <code>18400–18488</code> agar bebas bentrok dengan container lainnya, dan dapat diakses baik melalui domain lokal <code>*.sivgard.local:18400</code> (atau <code>*.ai-guardrails.local:18400</code>) maupun IP LAN langsung.
+        </p>
+      </div>
+
+      <div class="grid" id="cards"></div>
+    </div>
+
+    <script>
+      const host = window.location.hostname || "127.0.0.1";
+      const ipHost =
+        host.endsWith(".ai-guardrails.local") ||
+        host === "ai-guardrails.local" ||
+        host.endsWith(".sivgard.local") ||
+        host === "sivgard.local"
+          ? "127.0.0.1"
+          : host;
+      const services = [
+        {
+          name: "End-User AI Chat Portal",
+          desc: "Workspace chat karyawan (tema Blue clean) dengan langkah proses AI verbose, upload dokumen OCR/DLP, & auth Local/LDAP.",
+          domain: "http://chat.ai-guardrails.local:18400",
+          direct: "http://" + ipHost + ":18431",
+        },
+        {
+          name: "Admin Management Console",
+          desc: "Kontrol tenant, API keys SHA-256 + HMAC, model routing, security events, audit trail, dan Users/LDAP.",
+          domain: "http://admin.ai-guardrails.local:18400",
+          direct: "http://" + ipHost + ":18430",
+        },
+        {
+          name: "Docs & API Guide",
+          desc: "Dokumentasi lengkap endpoint OpenAI-compatible, HMAC signing, Deep File DLP, dan troubleshooting LDAP.",
+          domain: "http://docs.ai-guardrails.local:18400",
+          direct: "http://" + ipHost + ":18430/docs",
+        },
+        {
+          name: "Inference Gateway API (/v1)",
+          desc: "Endpoint API OpenAI-compatible (/v1/models, /v1/chat/completions) untuk integrasi SDK.",
+          domain: "http://api.ai-guardrails.local:18400/healthz",
+          direct: "http://" + ipHost + ":18480/healthz",
+        },
+        {
+          name: "Control Plane Admin API",
+          desc: "REST API Control Plane (/admin/v1/* dan /user/v1/*) terisolasi pada port 18488.",
+          domain: "http://cp.ai-guardrails.local:18400/healthz",
+          direct: "http://" + ipHost + ":18488/healthz",
+        },
+      ];
+      document.getElementById("cards").innerHTML = services
+        .map(
+          (s) => `
+          <div class="card">
+            <div>
+              <h2>${s.name}</h2>
+              <p style="margin-top:6px;">${s.desc}</p>
+            </div>
+            <div class="links">
+              <a class="btn btn-primary" href="${s.domain}">Buka Domain: ${s.domain.replace(/^https?:\/\//, "")}</a>
+              <a class="btn btn-outline" href="${s.direct}">Direct IP: ${s.direct.replace(/^https?:\/\//, "")}</a>
+            </div>
+          </div>`
+        )
+        .join("");
+    </script>
+  </body>
+</html>

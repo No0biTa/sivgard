@@ -1,0 +1,333 @@
+openapi: 3.1.0
+info:
+  title: Control Plane Admin API
+  version: 1.0.0
+  description: >
+    Control Plane API for tenant administration, policy publishing, and security event audit.
+    Separated from the inference data path and authenticated exclusively via OIDC JWT.
+servers:
+  - url: http://127.0.0.1:8080
+    description: Local development control plane
+
+security:
+  - AdminBearerAuth: []
+
+paths:
+  /admin/v1/applications:
+    post:
+      operationId: createApplication
+      summary: Create an application within the authenticated admin's tenant
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateApplicationRequest'
+      responses:
+        '201':
+          description: Application created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Application'
+        '400':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminError'
+        '401':
+          description: Missing or invalid OIDC token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminError'
+        '403':
+          description: Insufficient RBAC role (requires tenant-admin or platform-admin)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminError'
+
+  /admin/v1/policies/{id}/publish:
+    post:
+      operationId: publishPolicy
+      summary: Publish an immutable policy version (requires policy-approver role)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublishPolicyRequest'
+      responses:
+        '200':
+          description: Immutable policy version published
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicyVersion'
+        '401':
+          description: Missing or invalid OIDC token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminError'
+        '403':
+          description: Caller lacks policy-approver role or separation-of-duties violated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminError'
+        '404':
+          description: Policy not found within tenant scope
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminError'
+
+  /admin/v1/events:
+    get:
+      operationId: listSecurityEvents
+      summary: List redacted security events (auditor / security-analyst, tenant-scoped)
+      parameters:
+        - name: tenant_id
+          in: query
+          required: false
+          description: Allowed only for platform-admin; otherwise derived strictly from OIDC claim
+          schema:
+            type: string
+            format: uuid
+        - name: category
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: action
+          in: query
+          required: false
+          schema:
+            type: string
+            enum:
+              - ALLOW
+              - MASK
+              - BLOCK
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Paginated redacted security events
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SecurityEventPage'
+        '401':
+          description: Missing or invalid OIDC token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminError'
+        '403':
+          description: Insufficient RBAC role
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminError'
+
+components:
+  securitySchemes:
+    AdminBearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Keycloak OIDC JWT (distinct from client API keys)
+
+  schemas:
+    CreateApplicationRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - slug
+        - name
+      properties:
+        slug:
+          type: string
+          pattern: '^[a-z0-9-]+$'
+          minLength: 2
+          maxLength: 64
+        name:
+          type: string
+          minLength: 2
+          maxLength: 128
+
+    Application:
+      type: object
+      required:
+        - id
+        - tenant_id
+        - slug
+        - name
+        - status
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenant_id:
+          type: string
+          format: uuid
+        slug:
+          type: string
+        name:
+          type: string
+        status:
+          type: string
+          enum:
+            - active
+            - suspended
+        created_at:
+          type: string
+          format: date-time
+
+    PublishPolicyRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - version
+        - effective_at
+      properties:
+        version:
+          type: string
+          minLength: 1
+          maxLength: 64
+        effective_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        notes:
+          type: string
+          maxLength: 500
+
+    PolicyVersion:
+      type: object
+      required:
+        - id
+        - policy_id
+        - tenant_id
+        - version
+        - digest
+        - status
+        - effective_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        policy_id:
+          type: string
+          format: uuid
+        tenant_id:
+          type: string
+          format: uuid
+        version:
+          type: string
+        digest:
+          type: string
+        status:
+          type: string
+          enum:
+            - draft
+            - active
+            - rolled_back
+            - revoked
+        effective_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+
+    SecurityEvent:
+      type: object
+      required:
+        - id
+        - tenant_id
+        - request_id
+        - category
+        - action
+        - scanner_version
+        - decision_id
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenant_id:
+          type: string
+          format: uuid
+        request_id:
+          type: string
+        category:
+          type: string
+        action:
+          type: string
+          enum:
+            - ALLOW
+            - MASK
+            - BLOCK
+        scanner_version:
+          type: string
+        decision_id:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+
+    SecurityEventPage:
+      type: object
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/SecurityEvent'
+        next_cursor:
+          type: string
+
+    AdminError:
+      type: object
+      required:
+        - error
+        - request_id
+      properties:
+        error:
+          type: object
+          required:
+            - message
+            - code
+          properties:
+            message:
+              type: string
+            code:
+              type: string
+        request_id:
+          type: string
